@@ -33,6 +33,10 @@ use jwk\impl\RSAJWKPEMPublicKeySpecification;
 
 use utils\json_types\StringOrURI;
 use utils\Base64UrlRepresentation;
+use security\rsa\RSAFacade;
+use jwa\cryptographic_algorithms\DigitalSignatures_MACs_Registry;
+use jwa\cryptographic_algorithms\exceptions\InvalidKeyLengthAlgorithmException;
+use jwa\cryptographic_algorithms\exceptions\InvalidKeyTypeAlgorithmException;
 use PHPUnit\Framework\Attributes\DataProvider;
 /**
  * Class JsonWebSignatureTest
@@ -715,6 +719,7 @@ final class JsonWebSignatureTest extends \PHPUnit\Framework\TestCase {
         $raw[0] = chr(ord($raw[0]) ^ 0x01);
         $this->assertFalse($verify("$header.$payload." . $b64->encode($raw), $key), 'one bit of the signature');
         $this->assertFalse($verify("$header.$payload." . $b64->encode(substr($b64->decode($signature), 0, 8)), $key), 'truncated signature');
+        $this->assertFalse($verify("$header.$payload.", $key), 'empty signature');
     }
 
     public function testJWKHeaderHasNoPrivateParameters()
@@ -734,5 +739,40 @@ final class JsonWebSignatureTest extends \PHPUnit\Framework\TestCase {
     {
         $claim_set = JWTClaimSetFactory::build([RegisteredJWTClaimNames::Issuer => $issuer, RegisteredJWTClaimNames::ExpirationTime => 1300819380]);
         return JWSFactory::build(new JWS_ParamsSpecification($key, new StringOrURI($alg), $claim_set))->toCompactSerialization();
+    }
+
+    #[DataProvider('tokensOfAnotherLibrary')]
+    public function testRSARejectsAnEmptyOrChangedSignature(string $alg, string $compact)
+    {
+        $key = RSAJWKFactory::build(new RSAJWKPEMPublicKeySpecification(TestKeys::$public_key_pem, $alg));
+        $key->setId('k');
+        $b64 = new Base64UrlRepresentation();
+        [$header, $payload, $signature] = explode('.', $compact);
+        $raw    = $b64->decode($signature);
+        $raw[9] = chr(ord($raw[9]) ^ 0x01);
+
+        foreach (['empty' => '', 'one bit changed' => $b64->encode($raw)] as $case => $other_signature) {
+            $jws = JWSFactory::build(new JWS_CompactFormatSpecification("$header.$payload.$other_signature"));
+            $this->assertFalse($jws->setKey($key)->verify($alg), $case);
+        }
+    }
+
+    public function testRSAKeysBelow2048BitsCannotSignOrVerify()
+    {
+        $key_pair = openssl_pkey_new(['private_key_bits' => 1024, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+        openssl_pkey_export($key_pair, $private_pem);
+        $algorithm = DigitalSignatures_MACs_Registry::getInstance()->get(JSONWebSignatureAndEncryptionAlgorithms::RS256);
+        $public    = RSAFacade::getInstance()->buildPublicKeyFromPEM(openssl_pkey_get_details($key_pair)['key']);
+        $private   = RSAFacade::getInstance()->buildPrivateKeyFromPEM($private_pem);
+        openssl_sign('message', $signature, $key_pair, OPENSSL_ALGO_SHA256);
+
+        foreach ([fn() => $algorithm->sign($private, 'message'), fn() => $algorithm->verify($public, 'message', $signature)] as $operation) {
+            try {
+                $operation();
+                $this->fail('a 1024 bit key must be rejected');
+            } catch (InvalidKeyLengthAlgorithmException | InvalidKeyTypeAlgorithmException $ex) {
+                $this->assertNull($ex->getPrevious());
+            }
+        }
     }
 }

@@ -354,4 +354,16 @@ JWK_SET;
         $this->assertSame([], array_intersect($private, array_keys($jwk->toArray())));
         $this->assertSame([], array_intersect($private, array_keys(json_decode($jwk->toJson(), true))));
     }
+
+    public function testPrivateKeyCannotBeBuiltFromAPublicOrUnreadablePEM()
+    {
+        foreach ([TestKeys::$public_key_pem, 'not a key', ''] as $pem) {
+            try {
+                RSAFacade::getInstance()->buildPrivateKeyFromPEM($pem);
+                $this->fail('it must be rejected');
+            } catch (RSABadPEMFormat $ex) {
+                $this->assertNotSame('', $ex->getMessage());
+            }
+        }
+    }
 }
