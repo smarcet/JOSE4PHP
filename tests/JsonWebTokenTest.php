@@ -24,6 +24,7 @@ use utils\factories\BasicJWTFactory;
 use utils\exceptions\InvalidCompactSerializationException;
 use jwt\exceptions\ClaimAlreadyExistsException;
 use jwe\IJWE;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Depends;
 /**
  * Class JsonWebTokenTest
@@ -150,5 +151,38 @@ final class JsonWebTokenTest extends \PHPUnit\Framework\TestCase {
         $this->expectException(InvalidCompactSerializationException::class);
 
         BasicJWTFactory::build('no-dots');
+    }
+
+    /**
+     * @return array [seconds from now to iat, seconds from now to exp, arguments of isExpired(), expected]
+     */
+    public static function issueDates(): array
+    {
+        return [
+            'issued now'                             => [0, 600, [], false],
+            'issued 10 s ahead of our clock'         => [10, 600, [], false],
+            'issued 60 s ahead of our clock'         => [60, 600, [], true],
+            'issued 10 min ahead of our clock'       => [600, 1200, [], true],
+            '10 s ahead, no clock difference'        => [10, 600, [180, 0], true],
+            '60 s ahead, 90 s of clock difference'   => [60, 600, [180, 90], false],
+            'issued before the tolerance'            => [-200, 600, [], true],
+            'issued within the tolerance'            => [-170, 600, [], false],
+            'the clock difference is not for iat age'=> [-200, 600, [180, 90], true],
+            'expired'                                => [-20, -10, [], true],
+            'expired and issued ahead of our clock'  => [10, -10, [], true],
+        ];
+    }
+
+    #[DataProvider('issueDates')]
+    public function testIsExpired(int $iat, int $exp, array $arguments, bool $expected)
+    {
+        $now = time();
+        $jwt = UnsecuredJWT::fromClaimSet(JWTClaimSetFactory::build([
+            RegisteredJWTClaimNames::Issuer         => 'joe',
+            RegisteredJWTClaimNames::IssuedAt       => $now + $iat,
+            RegisteredJWTClaimNames::ExpirationTime => $now + $exp,
+        ]));
+
+        $this->assertSame($expected, $jwt->isExpired(...$arguments));
     }
 }
