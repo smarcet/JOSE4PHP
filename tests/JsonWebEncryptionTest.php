@@ -37,10 +37,17 @@ use jwk\impl\OctetSequenceJWKFactory;
 use jwe\exceptions\JWEInvalidCompactFormatException;
 use jwa\cryptographic_algorithms\ContentEncryptionAlgorithms_Registry;
 use jwa\cryptographic_algorithms\exceptions\InvalidAuthenticationTagException;
+use jwa\cryptographic_algorithms\exceptions\InvalidKeyTypeAlgorithmException;
+use jwa\cryptographic_algorithms\KeyManagementAlgorithms_Registry;
+use jwa\cryptographic_algorithms\key_management\rsa\PKCS1\OpenSSLPrivateDecryptStub;
+use security\rsa\RSAFacade;
+use security\rsa\RSAPrivateKey;
 use jwk\IJWK;
 use utils\Base64UrlRepresentation;
 use utils\ByteUtil;
 use PHPUnit\Framework\Attributes\DataProvider;
+require_once __DIR__ . '/OpenSSLPrivateDecryptStub.php';
+
 /**
  * Class JsonWebEncryptionTest
  */
@@ -1137,23 +1144,149 @@ final class JsonWebEncryptionTest extends \PHPUnit\Framework\TestCase
         if (!is_null($encrypted_key)) $parts[1] = $b64->encode($encrypted_key);
         if (!is_null($tag)) $parts[4] = $tag;
 
-        try {
-            self::decrypt(implode('.', $parts), self::wrongRecipientKey($alg));
-            $this->fail('decryption must not succeed');
-        } catch (InvalidAuthenticationTagException $ex) {
-            $bad_tag = $ex;
-        }
+        $this->assertFailsLikeABadTag(implode('.', $parts), self::wrongRecipientKey($alg));
+    }
 
-        // same class, message and code as a token whose key is fine and whose tag is not
-        try {
-            self::decrypt(self::tamperSegment(self::encryptWithDir('hello'), 4), self::dirSharedKey());
-            $this->fail('decryption must not succeed');
-        } catch (InvalidAuthenticationTagException $expected) {
-            $this->assertSame(get_class($expected), get_class($bad_tag));
-            $this->assertSame($expected->getMessage(), $bad_tag->getMessage());
-            $this->assertSame($expected->getCode(), $bad_tag->getCode());
-            $this->assertNull($bad_tag->getPrevious());
+    /**
+     * Same class, message and code as a token whose key is fine and whose tag is not.
+     */
+    private function assertFailsLikeABadTag(string $compact, IJWK $recipient_key): void
+    {
+        $errors = [];
+        foreach ([
+            [$compact, $recipient_key],
+            [self::tamperSegment(self::encryptWithDir('hello'), 4), self::dirSharedKey()],
+        ] as [$token, $key]) {
+            try {
+                self::decrypt($token, $key);
+                $this->fail('decryption must not succeed');
+            } catch (InvalidAuthenticationTagException $ex) {
+                $errors[] = [get_class($ex), $ex->getMessage(), $ex->getCode(), $ex->getPrevious()];
+            }
         }
+        $this->assertSame($errors[1], $errors[0]);
+    }
+
+    /**
+     * A128CBC-HS256 token built by hand, so that the sender can choose the content encryption key.
+     */
+    private static function forgeToken(string $alg, string $encrypted_key, string $cek): string
+    {
+        $b64    = new Base64UrlRepresentation();
+        $half   = intdiv(strlen($cek), 2);
+        $header = $b64->encode(sprintf('{"alg":"%s","enc":"A128CBC-HS256"}', $alg));
+        $iv     = random_bytes(16);
+        // a key that is too short for AES is padded: only the tag matters in that case
+        $text   = openssl_encrypt('hello', 'aes-128-cbc', str_pad(substr($cek, $half), 16, "\0"), OPENSSL_RAW_DATA, $iv);
+        $mac    = hash_hmac('sha256', $header . $iv . $text . pack('J', strlen($header) * 8), substr($cek, 0, $half), true);
+        return implode('.', [$header, $b64->encode($encrypted_key), $b64->encode($iv), $b64->encode($text), $b64->encode(substr($mac, 0, $half))]);
+    }
+
+    private static function wrapKey(string $alg, string $cek): string
+    {
+        $padding = $alg === JSONWebSignatureAndEncryptionAlgorithms::RSA1_5 ? OPENSSL_PKCS1_PADDING : OPENSSL_PKCS1_OAEP_PADDING;
+        openssl_public_encrypt($cek, $encrypted_key, TestKeys::$public_key_pem, $padding);
+        return $encrypted_key;
+    }
+
+    public static function keyWrapAlgorithms(): array
+    {
+        return [
+            'RSA1_5'   => [JSONWebSignatureAndEncryptionAlgorithms::RSA1_5],
+            'RSA-OAEP' => [JSONWebSignatureAndEncryptionAlgorithms::RSA_OAEP],
+        ];
+    }
+
+    #[DataProvider('keyWrapAlgorithms')]
+    public function testSenderCannotChooseTheKeyUsedAfterAFailedUnwrap(string $alg)
+    {
+        // guards forgeToken(): with a key that can be decrypted, the same token is good
+        $cek = random_bytes(32);
+        $this->assertSame('hello', self::decrypt(self::forgeToken($alg, self::wrapKey($alg, $cek), $cek), self::wrongRecipientKey($alg)));
+
+        // a predictable replacement key would let the sender make a valid tag, and so learn
+        // from the result whether the encrypted key could be decrypted
+        $garbage = "\x00" . random_bytes(255);
+        $this->assertFailsLikeABadTag(self::forgeToken($alg, $garbage, str_repeat("\0", 32)), self::wrongRecipientKey($alg));
+    }
+
+    #[DataProvider('keyWrapAlgorithms')]
+    public function testShortContentEncryptionKeyIsRejected(string $alg)
+    {
+        foreach ([1, 16, 31] as $length) {
+            $cek = random_bytes($length);
+            $this->assertFailsLikeABadTag(self::forgeToken($alg, self::wrapKey($alg, $cek), $cek), self::wrongRecipientKey($alg));
+        }
+    }
+
+    /**
+     * Trying again in PHP after OpenSSL failed makes bad padding many times slower than good
+     * padding. If OpenSSL's answer is final, not even a good key is decrypted when it fails.
+     */
+    public function testRSA1_5IsNotTriedAgainWhenOpenSSLFails()
+    {
+        $alg   = JSONWebSignatureAndEncryptionAlgorithms::RSA1_5;
+        $cek   = random_bytes(32);
+        $token = self::forgeToken($alg, self::wrapKey($alg, $cek), $cek);
+        $this->assertSame('hello', self::decrypt($token, self::wrongRecipientKey($alg)));
+
+        OpenSSLPrivateDecryptStub::$fail = true;
+        try {
+            $this->assertFailsLikeABadTag($token, self::wrongRecipientKey($alg));
+        } finally {
+            OpenSSLPrivateDecryptStub::$fail = false;
+        }
+    }
+
+    #[DataProvider('keyWrapAlgorithms')]
+    public function testEncryptedKeyWithoutItsLeadingZeroIsRejected(string $alg)
+    {
+        $cek = random_bytes(32);
+        do $encrypted_key = self::wrapKey($alg, $cek); while ($encrypted_key[0] !== "\0");
+
+        $this->assertSame('hello', self::decrypt(self::forgeToken($alg, $encrypted_key, $cek), self::wrongRecipientKey($alg)));
+        $this->assertFailsLikeABadTag(self::forgeToken($alg, substr($encrypted_key, 1), $cek), self::wrongRecipientKey($alg));
+    }
+
+    public function testTruncatedTagIsRejected()
+    {
+        $b64   = new Base64UrlRepresentation();
+        $parts = explode('.', self::encryptWithDir('hello'));
+        $tag   = $b64->decode($parts[4]);
+        foreach ([0, 1, 8, strlen($tag) - 1] as $length) {
+            $parts[4] = $b64->encode(substr($tag, 0, $length));
+            $this->assertFailsLikeABadTag(implode('.', $parts), self::dirSharedKey());
+        }
+    }
+
+    #[DataProvider('keyWrapAlgorithms')]
+    public function testRSAKeysBelow2048BitsAreRejected(string $alg)
+    {
+        $key_pair = openssl_pkey_new(['private_key_bits' => 1024, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+        openssl_pkey_export($key_pair, $private_pem);
+        $algorithm = KeyManagementAlgorithms_Registry::getInstance()->get($alg);
+        $public    = RSAFacade::getInstance()->buildPublicKeyFromPEM(openssl_pkey_get_details($key_pair)['key']);
+        $private   = RSAFacade::getInstance()->buildPrivateKeyFromPEM($private_pem);
+
+        foreach ([fn() => $algorithm->encrypt($public, 'cek'), fn() => $algorithm->decrypt($private, str_repeat('a', 128))] as $operation) {
+            try {
+                $operation();
+                $this->fail('a 1024 bit key must be rejected');
+            } catch (InvalidKeyTypeAlgorithmException $ex) {
+                $this->assertSame('len is invalid', $ex->getMessage());
+            }
+        }
+    }
+
+    public function testRecipientKeyThatCannotBeReadIsNotReportedAsABadTag()
+    {
+        // the recipient's own key is broken: that is not the sender's doing and must not be hidden
+        $key = $this->createStub(RSAPrivateKey::class);
+        $key->method('getFormat')->willReturn('PKCS1');
+        $key->method('getEncoded')->willReturn('not a key');
+
+        $this->expectException(InvalidKeyTypeAlgorithmException::class);
+        KeyManagementAlgorithms_Registry::getInstance()->get(JSONWebSignatureAndEncryptionAlgorithms::RSA_OAEP)->decrypt($key, str_repeat('a', 256));
     }
 
     /**

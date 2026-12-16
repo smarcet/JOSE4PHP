@@ -16,6 +16,7 @@ use jwa\cryptographic_algorithms\EncryptionAlgorithm;
 use jwa\cryptographic_algorithms\exceptions\InvalidKeyTypeAlgorithmException;
 use jwa\cryptographic_algorithms\key_management\modes\KeyEncryption;
 use phpseclib3\Crypt\PublicKeyLoader;
+use phpseclib3\Crypt\RSA\PrivateKey as RSAPrivateKeyImpl;
 use security\Key;
 use security\rsa\CustomAsymmetricKey;
 use security\rsa\RSAPrivateKey;
@@ -91,8 +92,12 @@ abstract class RSA_KeyManagementAlgorithm
                                    ->withHash($this->getHashingAlgorithm())
                                    ->withMGFHash($this->getMGFHash());
 
+        // RFC 8017 §7.1.2 and §7.2.2: the encrypted key is exactly as long as the modulus
+        if(strlen($enc_message) !== intdiv($loaded_key->getModulus()->getLength() + 7, 8))
+            return '';
+
         try {
-            return $configured_key->decrypt($enc_message);
+            return $this->unwrapKey($configured_key, $enc_message);
         } catch (\Exception $e) {
             // RFC 7516 §11.5: the sender must not learn that the key could not be decrypted, nor
             // why (bad padding, wrong length, out of range). An empty key is replaced by a random
@@ -100,6 +105,16 @@ abstract class RSA_KeyManagementAlgorithm
             // log or chain $e: it would tell both cases apart again.
             return '';
         }
+    }
+
+    /**
+     * @param RSAPrivateKeyImpl $private_key
+     * @param string $enc_message
+     * @return string the message; empty, or an exception, if it could not be decrypted
+     */
+    protected function unwrapKey(RSAPrivateKeyImpl $private_key, string $enc_message): string
+    {
+        return $private_key->decrypt($enc_message);
     }
 
     /**
