@@ -16,7 +16,7 @@
   ],
   "require": {
     "php": "^8.3",
-    "phpseclib/phpseclib": "^3.0.57"
+    "phpseclib/phpseclib": "^3.0.59"
   },
   "suggest":{
     "lib-openssl": "Required to use AES algorithms (except AES GCM)",
