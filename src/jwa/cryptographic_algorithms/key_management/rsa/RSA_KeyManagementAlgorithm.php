@@ -91,7 +91,15 @@ abstract class RSA_KeyManagementAlgorithm
                                    ->withHash($this->getHashingAlgorithm())
                                    ->withMGFHash($this->getMGFHash());
 
-        return $configured_key->decrypt($enc_message);
+        try {
+            return $configured_key->decrypt($enc_message);
+        } catch (\Exception $e) {
+            // RFC 7516 §11.5: the sender must not learn that the key could not be decrypted, nor
+            // why (bad padding, wrong length, out of range). An empty key is replaced by a random
+            // one before the tag check, so the only error left is the one of a wrong tag. Do not
+            // log or chain $e: it would tell both cases apart again.
+            return '';
+        }
     }
 
     /**

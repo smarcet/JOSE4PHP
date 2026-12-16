@@ -140,7 +140,8 @@ abstract class AES_CBC_HMAC_SHA2_Algorithm implements ContentEncryptionAlgorithm
 
     /**
      * A CEK shorter than the content encryption algorithm requires can only come out of
-     * a failed key unwrap (e.g. RSA1_5 implicit rejection yields a random-length key).
+     * a failed key unwrap: RSA_KeyManagementAlgorithm::decrypt() returns an empty key, and
+     * OpenSSL's implicit rejection of RSA1_5 a random one of any length.
      * RFC 7516 §11.5 requires that failure to be indistinguishable from a bad tag, so
      * instead of throwing we substitute a random key of the right size and let the tag
      * check fail. A longer key of any parity goes through the same intdiv() halving as

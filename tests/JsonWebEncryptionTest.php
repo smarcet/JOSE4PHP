@@ -40,6 +40,7 @@ use jwa\cryptographic_algorithms\exceptions\InvalidAuthenticationTagException;
 use jwk\IJWK;
 use utils\Base64UrlRepresentation;
 use utils\ByteUtil;
+use PHPUnit\Framework\Attributes\DataProvider;
 /**
  * Class JsonWebEncryptionTest
  */
@@ -1088,7 +1089,7 @@ final class JsonWebEncryptionTest extends \PHPUnit\Framework\TestCase
 
     /**
      * @param string $alg
-     * @return IJWK TestKeys::$private_key_pem, which does NOT match $public_key2_pem
+     * @return IJWK TestKeys::$private_key_pem, which does NOT match $public_key2_pem (encryptForKey2)
      */
     private static function wrongRecipientKey(string $alg): IJWK
     {
@@ -1102,35 +1103,101 @@ final class JsonWebEncryptionTest extends \PHPUnit\Framework\TestCase
         return $key;
     }
 
-    public function testWrongRecipientKeyRSAOAEPThrows()
+    /**
+     * @return array [alg, encrypted key of the token (null: a valid one made for another key), tag (null: the original one)]
+     */
+    public static function failedKeyUnwraps(): array
     {
-        // phpseclib 3 surfaces an OAEP decoding failure as RuntimeException (see PR breaking changes)
-        $this->expectException(\RuntimeException::class);
-
-        $alg = JSONWebSignatureAndEncryptionAlgorithms::RSA_OAEP;
-        self::decrypt(self::encryptForKey2($alg), self::wrongRecipientKey($alg));
-    }
-
-    public function testWrongRecipientKeyRSAOAEP256Throws()
-    {
-        $this->expectException(\RuntimeException::class);
-
-        $alg = JSONWebSignatureAndEncryptionAlgorithms::RSA_OAEP_256;
-        self::decrypt(self::encryptForKey2($alg), self::wrongRecipientKey($alg));
-    }
-
-    public function testWrongRecipientKeyRSA1_5Fails()
-    {
-        // RSA1_5 unwrap failure is either an InvalidAuthenticationTagException (OpenSSL >= 3.2
-        // implicit rejection returns a random CEK, so the tag check fails) or phpseclib's own
-        // RuntimeException('Decryption error'); either way no plaintext comes out.
-        $alg = JSONWebSignatureAndEncryptionAlgorithms::RSA1_5;
-        try {
-            self::decrypt(self::encryptForKey2($alg), self::wrongRecipientKey($alg));
-            $this->fail('decryption with the wrong key must not succeed');
-        } catch (InvalidAuthenticationTagException | \RuntimeException $ex) {
-            $this->assertTrue(true);
+        $cases = [];
+        foreach ([
+            JSONWebSignatureAndEncryptionAlgorithms::RSA1_5,
+            JSONWebSignatureAndEncryptionAlgorithms::RSA_OAEP,
+            JSONWebSignatureAndEncryptionAlgorithms::RSA_OAEP_256,
+        ] as $alg) {
+            $cases["$alg, made for another key"]     = [$alg, null, null];
+            $cases["$alg, garbage"]                  = [$alg, "\x00" . str_repeat("\x5a", 255), null];
+            $cases["$alg, bigger than the modulus"]  = [$alg, str_repeat("\xff", 256), null];
+            $cases["$alg, shorter than the modulus"] = [$alg, str_repeat("\x5a", 100), null];
+            $cases["$alg, longer than the modulus"]  = [$alg, str_repeat("\x5a", 300), null];
+            // an empty tag must not match the tag computed with an empty key
+            $cases["$alg, garbage and empty tag"]    = [$alg, "\x00" . str_repeat("\x5a", 255), ''];
         }
+        return $cases;
+    }
+
+    /**
+     * RFC 7516 §11.5: the recipient must not let the sender tell a key that could not be
+     * decrypted from a wrong authentication tag.
+     */
+    #[DataProvider('failedKeyUnwraps')]
+    public function testFailedKeyUnwrapLooksLikeABadTag(string $alg, ?string $encrypted_key, ?string $tag)
+    {
+        $b64   = new Base64UrlRepresentation();
+        $parts = explode('.', self::encryptForKey2($alg));
+        if (!is_null($encrypted_key)) $parts[1] = $b64->encode($encrypted_key);
+        if (!is_null($tag)) $parts[4] = $tag;
+
+        try {
+            self::decrypt(implode('.', $parts), self::wrongRecipientKey($alg));
+            $this->fail('decryption must not succeed');
+        } catch (InvalidAuthenticationTagException $ex) {
+            $bad_tag = $ex;
+        }
+
+        // same class, message and code as a token whose key is fine and whose tag is not
+        try {
+            self::decrypt(self::tamperSegment(self::encryptWithDir('hello'), 4), self::dirSharedKey());
+            $this->fail('decryption must not succeed');
+        } catch (InvalidAuthenticationTagException $expected) {
+            $this->assertSame(get_class($expected), get_class($bad_tag));
+            $this->assertSame($expected->getMessage(), $bad_tag->getMessage());
+            $this->assertSame($expected->getCode(), $bad_tag->getCode());
+            $this->assertNull($bad_tag->getPrevious());
+        }
+    }
+
+    /**
+     * Tokens made with the Python "cryptography" library for TestKeys::$private_key_pem.
+     * A round trip cannot notice a wrong hash or MGF1 hash: both sides would be wrong.
+     */
+    public static function tokensOfAnotherLibrary(): array
+    {
+        return [
+            'RSA1_5' => ['RSA1_5', 'eyJhbGciOiJSU0ExXzUiLCJlbmMiOiJBMTI4Q0JDLUhTMjU2In0.eAlSgQSSvkKWKr8GBq5TigsA9c9LTwCqZGw9oLUF_BnD3xbbWrVgQ71AutLgSBrDLvMGpfEg7S2Lkb5S0LnpzDQ5JMMiQuOGyfx6cL9MNm7439VyawixNCE1PGn1CSonqmQ4uYtSHzb_CBurtGVckt2AXHv91jXy0e9B5Kte-9-seCbIIM_2Yu8eabfW-2O_L0lwrWAvC02O7BI_lmox5fMVqUE5I-x-jEn9Mkj4AvcqhfPyKQfY-aAZtNTKeZZRt-ZSRhGLHdj0O97idCm01BkRhcsWtDDhOcdphb8QIJ-ReLuRboQ07sz0gNUvbNRluSjoO_Gpx7ypLzVARnAD9g.VuLTX6XKqITzJRuDlShSBw.PNsNDKqE33WM1lldy1qmPQjTEW7GU3GTgtxrl6LYzl0.sZMdqbw93c0Sga1w3JDp7w'],
+            'RSA-OAEP' => ['RSA-OAEP', 'eyJhbGciOiJSU0EtT0FFUCIsImVuYyI6IkExMjhDQkMtSFMyNTYifQ.XeU1LSGd8xZGgzNl8fannvZI1uMtOu2OndrtVeyQzBCYvxBQ7Pbss0WinQQiDigGUngPIP_KuPAMInEZifQ-Me1es04OVty0ruYzuqXyUQxUrzh5_-GCIBU6HbcclJ8OMzmSqwT0tpLaopQ3IALqIp-MnshL4rmeaeSHFQ8A0gujGfsfTz8_eCYPE0W9LF0RM04TPHnVGKX1ne9U7n9xZeLVl65tywd4wfvajqGpkR2jiESLUfhnTp2BxEp2jjXG1HRlOVLxAbp1YEcjUmJ-dvK0PlFlqBkloh26dFHoF6lYN93LY4NpudjtFHCl4X3DkpHwvkS7OOak2MVaJbOHkQ.IYMP7f60SpoelrmYxVVIaA.oqzGV9SFO38fNZlFHP_XfuKJ0dohik-L1kC4UWGEpig.mIPlHf_sPjLqF0xl9rgI2A'],
+            'RSA-OAEP-256' => ['RSA-OAEP-256', 'eyJhbGciOiJSU0EtT0FFUC0yNTYiLCJlbmMiOiJBMTI4Q0JDLUhTMjU2In0.TdU8ybwpPc7e4kjrG0Pcr5rd2E0eaZ1P1aQv7NbmHqQlhoCid--0mqaw9FUrOdSNwoAmAGiD-TCxo9xe8TVKzIMU-Ub1jgQ-ibr6hB5fLKNELK0iDjBMcHwKYx3aVGc5LQFfxdYdndUAkwYCbjzqDixbfxxr9mzdgtpZLNvGnpvROVbugl-Qxj2Cr6wb0-3WZvhIKle8r7LVjcfGIE-QNaxI9LOZ6XRou_zaGwjewlENghDSV53tuge_3W7Gjamvx9eqMrQ001sea2JfzkV8NWff-ZvqXTkURKXA9vDIgpS1Lv2MugSxS0H_Gqmdwd1gURmA0KLD-nrWtu2ESBRBOg.TLwF92c-TEuRr1izNZeWRg.Ko1a6E4IOG2d5VVwU0tgluBBzTolLFbd2eWk2zeC7Co.UhN4yExmpWSl9W2LzNRN4w'],
+        ];
+    }
+
+    #[DataProvider('tokensOfAnotherLibrary')]
+    public function testDecryptsTokenOfAnotherLibrary(string $alg, string $compact)
+    {
+        $this->assertSame('made by another library', self::decrypt($compact, self::wrongRecipientKey($alg)));
+    }
+
+    public function testDecryptsWithAPasswordProtectedPrivateKey()
+    {
+        $alg      = JSONWebSignatureAndEncryptionAlgorithms::RSA_OAEP;
+        $password = bin2hex(random_bytes(8));
+        $key_pair = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+        $pub_pem  = openssl_pkey_get_details($key_pair)['key'];
+        $this->assertTrue(openssl_pkey_export($key_pair, $private_pem, $password));
+        $this->assertStringContainsString('ENCRYPTED', $private_pem);
+
+        $public_key = RSAJWKFactory::build(new RSAJWKPEMPublicKeySpecification($pub_pem, $alg));
+        $public_key->setKeyUse(JSONWebKeyPublicKeyUseValues::Encryption)->setId('recipient');
+        $private_key = RSAJWKFactory::build(new RSAJWKPEMPrivateKeySpecification($private_pem, $password, $alg));
+        $private_key->setKeyUse(JSONWebKeyPublicKeyUseValues::Encryption)->setId('recipient');
+
+        $jwe = JWEFactory::build(new JWE_ParamsSpecification
+        (
+            $public_key,
+            new StringOrURI($alg),
+            new StringOrURI(JSONWebSignatureAndEncryptionAlgorithms::A128CBC_HS256),
+            'hello'
+        ));
+
+        $this->assertSame('hello', self::decrypt($jwe->toCompactSerialization(), $private_key));
     }
 
     public function testDirAcceptsSharedKeyLongerThanEncRequires()
