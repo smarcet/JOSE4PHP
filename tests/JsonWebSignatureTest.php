@@ -29,7 +29,15 @@ use jws\impl\specs\JWS_ParamsSpecification;
 use jws\impl\specs\JWS_CompactFormatSpecification;
 use jws\JWSFactory;
 
+use jwk\impl\RSAJWKPEMPublicKeySpecification;
+
 use utils\json_types\StringOrURI;
+use utils\Base64UrlRepresentation;
+use security\rsa\RSAFacade;
+use jwa\cryptographic_algorithms\DigitalSignatures_MACs_Registry;
+use jwa\cryptographic_algorithms\exceptions\InvalidKeyLengthAlgorithmException;
+use jwa\cryptographic_algorithms\exceptions\InvalidKeyTypeAlgorithmException;
+use PHPUnit\Framework\Attributes\DataProvider;
 /**
  * Class JsonWebSignatureTest
  */
@@ -307,5 +315,464 @@ final class JsonWebSignatureTest extends \PHPUnit\Framework\TestCase {
         $this->assertTrue($res);
 
         $this->assertTrue($jws_1->getClaimSet()->getIssuer()->getString() === 'セバスチャン');
+    }
+
+    public function testSignAndVerificationHS256()
+    {
+        $claim_set = JWTClaimSetFactory::build
+        (
+            array
+            (
+                RegisteredJWTClaimNames::Issuer         => 'joe',
+                RegisteredJWTClaimNames::ExpirationTime => 1300819380,
+                "http://example.com/is_root"            => true,
+                'groups'                                => array('admin', 'sudo', 'devs')
+            )
+        );
+
+        $key = OctetSequenceJWKFactory::build
+        (
+            new OctetSequenceJWKSpecification
+            (
+                OctetSequenceJWKSpecification::GenerateSecret,
+                JSONWebSignatureAndEncryptionAlgorithms::HS256
+            )
+        );
+
+        $key->setId('sym_key');
+
+        $alg = new StringOrURI(JSONWebSignatureAndEncryptionAlgorithms::HS256);
+
+        $jws = JWSFactory::build
+        (
+            new JWS_ParamsSpecification
+            (
+                $key,
+                $alg,
+                $claim_set
+            )
+        );
+
+        $compact_serialization = $jws->toCompactSerialization();
+
+        $this->assertTrue(!is_null($jws));
+        $this->assertTrue(!empty($compact_serialization));
+
+        $jws_1 = JWSFactory::build( new JWS_CompactFormatSpecification($compact_serialization));
+
+        $this->assertTrue(!is_null($jws_1));
+
+        $res = $jws_1->setKey($key)->verify($alg->getString());
+
+        $this->assertTrue($res);
+    }
+
+    public function testSignAndVerificationHS384()
+    {
+        $claim_set = JWTClaimSetFactory::build
+        (
+            array
+            (
+                RegisteredJWTClaimNames::Issuer         => 'joe',
+                RegisteredJWTClaimNames::ExpirationTime => 1300819380,
+                "http://example.com/is_root"            => true,
+                'groups'                                => array('admin', 'sudo', 'devs')
+            )
+        );
+
+        $key = OctetSequenceJWKFactory::build
+        (
+            new OctetSequenceJWKSpecification
+            (
+                OctetSequenceJWKSpecification::GenerateSecret,
+                JSONWebSignatureAndEncryptionAlgorithms::HS384
+            )
+        );
+
+        $key->setId('sym_key');
+
+        $alg = new StringOrURI(JSONWebSignatureAndEncryptionAlgorithms::HS384);
+
+        $jws = JWSFactory::build
+        (
+            new JWS_ParamsSpecification
+            (
+                $key,
+                $alg,
+                $claim_set
+            )
+        );
+
+        $compact_serialization = $jws->toCompactSerialization();
+
+        $this->assertTrue(!is_null($jws));
+        $this->assertTrue(!empty($compact_serialization));
+
+        $jws_1 = JWSFactory::build( new JWS_CompactFormatSpecification($compact_serialization));
+
+        $this->assertTrue(!is_null($jws_1));
+
+        $res = $jws_1->setKey($key)->verify($alg->getString());
+
+        $this->assertTrue($res);
+    }
+
+    public function testSignAndVerificationRS384()
+    {
+        $claim_set = JWTClaimSetFactory::build
+        (
+            array
+            (
+                RegisteredJWTClaimNames::Issuer         => 'joe',
+                RegisteredJWTClaimNames::ExpirationTime => 1300819380,
+                "http://example.com/is_root"            => true,
+                'groups'                                => array('admin', 'sudo', 'devs')
+            )
+        );
+
+        $key = RSAJWKFactory::build
+        (
+            new RSAJWKPEMPrivateKeySpecification
+            (
+                TestKeys::$private_key_pem,
+                RSAJWKPEMPrivateKeySpecification::WithoutPassword,
+                JSONWebSignatureAndEncryptionAlgorithms::RS384
+            )
+        );
+
+        $key->setId('server_key');
+
+        $alg = new StringOrURI(JSONWebSignatureAndEncryptionAlgorithms::RS384);
+        $jws = JWSFactory::build( new JWS_ParamsSpecification($key, $alg, $claim_set) );
+        $compact_serialization = $jws->toCompactSerialization();
+
+        $this->assertTrue(!is_null($jws));
+        $this->assertTrue(!empty($compact_serialization));
+
+        $jws_1 = JWSFactory::build(new JWS_CompactFormatSpecification($compact_serialization));
+
+        $this->assertTrue(!is_null($jws_1));
+
+        $public_key = $jws_1->getJOSEHeader()->getHeaderByName(RegisteredJOSEHeaderNames::JSONWebKey);
+        $this->assertTrue(!is_null($public_key));
+
+        $public_key = $public_key->getRawValue();
+        $public_key = RSAJWKFactory::build(new RSAJWKParamsPublicKeySpecification($public_key[RSAKeysParameters::Modulus],
+                                                                                  $public_key[RSAKeysParameters::Exponent],
+                                                                                  $public_key[JSONWebKeyParameters::Algorithm],
+                                                                                  $public_key[JSONWebKeyParameters::PublicKeyUse]));
+
+        $res = $jws_1->setKey($public_key)->verify($alg->getString());
+
+        $this->assertTrue($res);
+    }
+
+    public function testSignAndVerificationRS512()
+    {
+        $claim_set = JWTClaimSetFactory::build
+        (
+            array
+            (
+                RegisteredJWTClaimNames::Issuer         => 'joe',
+                RegisteredJWTClaimNames::ExpirationTime => 1300819380,
+                "http://example.com/is_root"            => true,
+                'groups'                                => array('admin', 'sudo', 'devs')
+            )
+        );
+
+        $key = RSAJWKFactory::build
+        (
+            new RSAJWKPEMPrivateKeySpecification
+            (
+                TestKeys::$private_key_pem,
+                RSAJWKPEMPrivateKeySpecification::WithoutPassword,
+                JSONWebSignatureAndEncryptionAlgorithms::RS512
+            )
+        );
+
+        $key->setId('server_key');
+
+        $alg = new StringOrURI(JSONWebSignatureAndEncryptionAlgorithms::RS512);
+        $jws = JWSFactory::build( new JWS_ParamsSpecification($key, $alg, $claim_set) );
+        $compact_serialization = $jws->toCompactSerialization();
+
+        $this->assertTrue(!is_null($jws));
+        $this->assertTrue(!empty($compact_serialization));
+
+        $jws_1 = JWSFactory::build(new JWS_CompactFormatSpecification($compact_serialization));
+
+        $this->assertTrue(!is_null($jws_1));
+
+        $public_key = $jws_1->getJOSEHeader()->getHeaderByName(RegisteredJOSEHeaderNames::JSONWebKey);
+        $this->assertTrue(!is_null($public_key));
+
+        $public_key = $public_key->getRawValue();
+        $public_key = RSAJWKFactory::build(new RSAJWKParamsPublicKeySpecification($public_key[RSAKeysParameters::Modulus],
+                                                                                  $public_key[RSAKeysParameters::Exponent],
+                                                                                  $public_key[JSONWebKeyParameters::Algorithm],
+                                                                                  $public_key[JSONWebKeyParameters::PublicKeyUse]));
+
+        $res = $jws_1->setKey($public_key)->verify($alg->getString());
+
+        $this->assertTrue($res);
+    }
+
+    public function testSignAndVerificationPS256()
+    {
+        $claim_set = JWTClaimSetFactory::build
+        (
+            array
+            (
+                RegisteredJWTClaimNames::Issuer         => 'joe',
+                RegisteredJWTClaimNames::ExpirationTime => 1300819380,
+                "http://example.com/is_root"            => true,
+                'groups'                                => array('admin', 'sudo', 'devs')
+            )
+        );
+
+        $key = RSAJWKFactory::build
+        (
+            new RSAJWKPEMPrivateKeySpecification
+            (
+                TestKeys::$private_key_pem,
+                RSAJWKPEMPrivateKeySpecification::WithoutPassword,
+                JSONWebSignatureAndEncryptionAlgorithms::PS256
+            )
+        );
+
+        $key->setId('server_key');
+
+        $alg = new StringOrURI(JSONWebSignatureAndEncryptionAlgorithms::PS256);
+        $jws = JWSFactory::build( new JWS_ParamsSpecification($key, $alg, $claim_set) );
+        $compact_serialization = $jws->toCompactSerialization();
+
+        $this->assertTrue(!is_null($jws));
+        $this->assertTrue(!empty($compact_serialization));
+
+        $jws_1 = JWSFactory::build(new JWS_CompactFormatSpecification($compact_serialization));
+
+        $this->assertTrue(!is_null($jws_1));
+
+        $public_key = $jws_1->getJOSEHeader()->getHeaderByName(RegisteredJOSEHeaderNames::JSONWebKey);
+        $this->assertTrue(!is_null($public_key));
+
+        $public_key = $public_key->getRawValue();
+        $public_key = RSAJWKFactory::build(new RSAJWKParamsPublicKeySpecification($public_key[RSAKeysParameters::Modulus],
+                                                                                  $public_key[RSAKeysParameters::Exponent],
+                                                                                  $public_key[JSONWebKeyParameters::Algorithm],
+                                                                                  $public_key[JSONWebKeyParameters::PublicKeyUse]));
+
+        $res = $jws_1->setKey($public_key)->verify($alg->getString());
+
+        $this->assertTrue($res);
+    }
+
+    public function testSignAndVerificationPS384()
+    {
+        $claim_set = JWTClaimSetFactory::build
+        (
+            array
+            (
+                RegisteredJWTClaimNames::Issuer         => 'joe',
+                RegisteredJWTClaimNames::ExpirationTime => 1300819380,
+                "http://example.com/is_root"            => true,
+                'groups'                                => array('admin', 'sudo', 'devs')
+            )
+        );
+
+        $key = RSAJWKFactory::build
+        (
+            new RSAJWKPEMPrivateKeySpecification
+            (
+                TestKeys::$private_key_pem,
+                RSAJWKPEMPrivateKeySpecification::WithoutPassword,
+                JSONWebSignatureAndEncryptionAlgorithms::PS384
+            )
+        );
+
+        $key->setId('server_key');
+
+        $alg = new StringOrURI(JSONWebSignatureAndEncryptionAlgorithms::PS384);
+        $jws = JWSFactory::build( new JWS_ParamsSpecification($key, $alg, $claim_set) );
+        $compact_serialization = $jws->toCompactSerialization();
+
+        $this->assertTrue(!is_null($jws));
+        $this->assertTrue(!empty($compact_serialization));
+
+        $jws_1 = JWSFactory::build(new JWS_CompactFormatSpecification($compact_serialization));
+
+        $this->assertTrue(!is_null($jws_1));
+
+        $public_key = $jws_1->getJOSEHeader()->getHeaderByName(RegisteredJOSEHeaderNames::JSONWebKey);
+        $this->assertTrue(!is_null($public_key));
+
+        $public_key = $public_key->getRawValue();
+        $public_key = RSAJWKFactory::build(new RSAJWKParamsPublicKeySpecification($public_key[RSAKeysParameters::Modulus],
+                                                                                  $public_key[RSAKeysParameters::Exponent],
+                                                                                  $public_key[JSONWebKeyParameters::Algorithm],
+                                                                                  $public_key[JSONWebKeyParameters::PublicKeyUse]));
+
+        $res = $jws_1->setKey($public_key)->verify($alg->getString());
+
+        $this->assertTrue($res);
+    }
+
+    public function testVerifyWithWrongKeyFails()
+    {
+        $claim_set = JWTClaimSetFactory::build
+        (
+            array
+            (
+                RegisteredJWTClaimNames::Issuer         => 'joe',
+                RegisteredJWTClaimNames::ExpirationTime => 1300819380,
+                "http://example.com/is_root"            => true,
+            )
+        );
+
+        // Sign with key1
+        $key = RSAJWKFactory::build
+        (
+            new RSAJWKPEMPrivateKeySpecification
+            (
+                TestKeys::$private_key_pem,
+                RSAJWKPEMPrivateKeySpecification::WithoutPassword,
+                JSONWebSignatureAndEncryptionAlgorithms::PS512
+            )
+        );
+
+        $key->setId('server_key');
+
+        $alg = new StringOrURI(JSONWebSignatureAndEncryptionAlgorithms::PS512);
+        $jws = JWSFactory::build( new JWS_ParamsSpecification($key, $alg, $claim_set) );
+        $compact_serialization = $jws->toCompactSerialization();
+
+        // Parse and try to verify with key2's public key (wrong key)
+        $jws_1 = JWSFactory::build(new JWS_CompactFormatSpecification($compact_serialization));
+
+        $wrong_key = RSAJWKFactory::build
+        (
+            new RSAJWKPEMPublicKeySpecification
+            (
+                TestKeys::$public_key2_pem,
+                JSONWebSignatureAndEncryptionAlgorithms::PS512
+            )
+        );
+
+        // Use same kid to bypass kid-mismatch guard
+        $wrong_key->setId('server_key');
+
+        $res = $jws_1->setKey($wrong_key)->verify($alg->getString());
+
+        $this->assertFalse($res);
+    }
+
+    /**
+     * Tokens made with PyJWT and TestKeys::$private_key_pem.
+     * A round trip cannot notice a wrong hash or MGF1 hash: both sides would be wrong.
+     */
+    public static function tokensOfAnotherLibrary(): array
+    {
+        return [
+            'RS256' => ['RS256', 'eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJqb2UiLCJzdWIiOiJpbnRlcm9wIiwiaWF0IjoxMzAwODE5MzgwLCJleHAiOjEzMDA4MTkzODF9.h-FT58DsLdafDDUu-6CNzG6haFmksZdFzXFytL3AfV05U-xafBikvDJJcy9kTxKbd8dWGpUCSyFYZaVTsCWT9ci6hQu39tBKVMxfhGamvgKVeLtl0WkoTxHKrLrjDVwEOXV3dW3-CymjwVBs_kiv4omo6sJvEky08FMhrzYJvsVptuONZLtpijDtn7rsFM-EW7_kw_8GuiqFeafygr89Kc2be5u7bs4yMxEidTo_F8yZX8fmW63gUAPTUdudkInKIdUUNYRuOpc4QzWrZHX69uMjDRGsV_zLrEeoINur0if3WrOAoS72FJDCwlnGxo41YCpY2Z7tamRUtGRdNnAVVw'],
+            'RS384' => ['RS384', 'eyJhbGciOiJSUzM4NCIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJqb2UiLCJzdWIiOiJpbnRlcm9wIiwiaWF0IjoxMzAwODE5MzgwLCJleHAiOjEzMDA4MTkzODF9.hx_H4OXeG4MA_7jy4JrL1_XjR9JfwY9fNElrFwQDURxP-4abf3f7vlSNTo0Ouma6-YaEukTkJP4Ow-_oI3aqsy5TajQT1D-60CJduTMBJMiinRwPPR6F6-vIBhISLj7PQXCmZCszOj5SwCtjAR00eQSgEr615rad1ZkOkRKfXit1QwK1Cop5YuUPOocP8hx3Rag2ytk8BB7EX5VNEeSv-i5KWNp3UtlhFp3MqsEULLeLZlJJJ5rztEi4Yxn57m8kyQJKG6QVHlFO3_DPVa0OuUdOUGbKdiCKBMT9ZQQl5Lmobo5uzUWHUKRGO-14I8dRN9lMbVQLX3RUpo3KsaDYfA'],
+            'RS512' => ['RS512', 'eyJhbGciOiJSUzUxMiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJqb2UiLCJzdWIiOiJpbnRlcm9wIiwiaWF0IjoxMzAwODE5MzgwLCJleHAiOjEzMDA4MTkzODF9.Rs_wOAfPQnjiakoTDmzevs1mZbOZhb3wv0RxukyrPS3svk520mrhT6nefK1rGPz1CObGXJnr-BfKUrWlYe2bEtYliQNWAaPj7YnHWZSGNKiwgKHoAnZoADq-J25_bgPenZd4HwEEEITwBkCBuFQYmhJn4TkjtzZQt9Wk7hoQkzxFLD9kgXTNSf7nkD3Eg7iXzZRQ6BOiiimEFo7ERMrWelzQBdn7Aelj4pCuE2YOn6J7J9H0p51XBXNTzkRg9q1YvS3vR4CLziONgAgmZkmig0tsBv7IrBiohyBbhNnqfPz6uVqi703Qk75YVjZ0fIkX1Lk6dF3ZHtx6pry4NASFXg'],
+            'PS256' => ['PS256', 'eyJhbGciOiJQUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJqb2UiLCJzdWIiOiJpbnRlcm9wIiwiaWF0IjoxMzAwODE5MzgwLCJleHAiOjEzMDA4MTkzODF9.bgpad2gAOUeXaxOUgo4YpLSL7UPXmUaF6enU4UTYpRyq2vMTvidcGMPMcqWbbdAhPepj_FKNdaRky0MqYypFHCc1BitfmtzMNDmzGu-M_JzxTrE5utrzkUJcpE9Wuf1f0llR2OWuTjRfga8njTEQznCnzVcd-P-VZ9HcJCdhVs3U6MWgaH_-7JkRuPLteLRwYNbyW_yklVfgr34akt2XMNma6aOF-X4fu0EcgK9tJNic2LADTpLfVea93TkAIzeArTH4L8ALKhzrzcUgXBAtpxmVzsNySbiC4B-nwAP6zeRWvDyafgu5VG1DWLuVSWmATbN7fZ7__V4KAy-hlOOcUQ'],
+            'PS384' => ['PS384', 'eyJhbGciOiJQUzM4NCIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJqb2UiLCJzdWIiOiJpbnRlcm9wIiwiaWF0IjoxMzAwODE5MzgwLCJleHAiOjEzMDA4MTkzODF9.fPIyyzhqvgfddTL16fJGNdHRK5rzhiXVgh3TLgP5jXJ5URW7NylPhoz3rE6q0wwnu_Biqn6woqpKeBDuD22xF7IpZ_N1rbGhTv5jY19h3mM0gXORnelOpnra6oiSbFP1XgEJq6VaqEHk0DBFJ7UaJse4BGLROlOtAoTKc4zU8f0eNh50wrLXG5zazs47817riIKLLK4PqQcLqpTpVQ-ypGSzzdq6nOzr3GFwfmLNqkmPK9ckSrimGZx7mG7ldz34MHEvYlkKdcjUUR3RCSYtGwsfNclRUMYGIM-eEPrdaoW3qH1DQGfrl6C5ObnCtw_SUqSl0sd5Md0b_xE7xSHU0A'],
+            'PS512' => ['PS512', 'eyJhbGciOiJQUzUxMiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJqb2UiLCJzdWIiOiJpbnRlcm9wIiwiaWF0IjoxMzAwODE5MzgwLCJleHAiOjEzMDA4MTkzODF9.PecuAHeyMfcGWHcHGt5f26vgpbbHvCfkBYUgV6sttQql616F6LNESYRxBOd51hOwTGbeSAIFNCYsmrOrdtXxj8qTbwMMxgIQ4TBrAmoTs0efA2hMpSsx_4qND6T0juChtbxKJAfqSI7BeH6B8Sc60qgHGQJKytEf2jqNKAQTo00hga7S7utEniIsmlenThplICfBKOf3_spS2DPP1telN84ZKbHBUf_j4YQxxyhMGioTnikRMTWuQhjhkMM4qsjGAHVvXYzLeJ4rY3QjRt-NjEB4s4xaqYUxbnVp2S1gvYo5ATJldjmfJUNEv2v9Ovln5jMqMzEnkz67wmaD0YgA1Q'],
+        ];
+    }
+
+    #[DataProvider('tokensOfAnotherLibrary')]
+    public function testVerifiesTokenOfAnotherLibrary(string $alg, string $compact)
+    {
+        $key = RSAJWKFactory::build(new RSAJWKPEMPublicKeySpecification(TestKeys::$public_key_pem, $alg));
+        $key->setId('k');
+        $this->assertTrue(JWSFactory::build(new JWS_CompactFormatSpecification($compact))->setKey($key)->verify($alg));
+    }
+
+    public static function hmacAlgorithms(): array
+    {
+        return [
+            'HS256' => [JSONWebSignatureAndEncryptionAlgorithms::HS256],
+            'HS384' => [JSONWebSignatureAndEncryptionAlgorithms::HS384],
+            'HS512' => [JSONWebSignatureAndEncryptionAlgorithms::HS512],
+        ];
+    }
+
+    #[DataProvider('hmacAlgorithms')]
+    public function testHMACRejectsAnotherSecretAndAChangedToken(string $alg)
+    {
+        $key       = OctetSequenceJWKFactory::build(new OctetSequenceJWKSpecification(str_repeat('a', 64), $alg))->setId('k');
+        $other_key = OctetSequenceJWKFactory::build(new OctetSequenceJWKSpecification(str_repeat('b', 64), $alg))->setId('k');
+        $compact   = self::sign($key, $alg, 'joe');
+        $verify    = fn(string $compact, $key) => JWSFactory::build(new JWS_CompactFormatSpecification($compact))->setKey($key)->verify($alg);
+
+        $this->assertTrue($verify($compact, $key));
+        $this->assertFalse($verify($compact, $other_key), 'another secret');
+
+        [$header, $payload, $signature] = explode('.', $compact);
+        $other_payload = explode('.', self::sign($key, $alg, 'eve'))[1];
+        $this->assertFalse($verify("$header.$other_payload.$signature", $key), 'payload of another token');
+
+        $b64    = new Base64UrlRepresentation();
+        $raw    = $b64->decode($signature);
+        $raw[0] = chr(ord($raw[0]) ^ 0x01);
+        $this->assertFalse($verify("$header.$payload." . $b64->encode($raw), $key), 'one bit of the signature');
+        $this->assertFalse($verify("$header.$payload." . $b64->encode(substr($b64->decode($signature), 0, 8)), $key), 'truncated signature');
+        $this->assertFalse($verify("$header.$payload.", $key), 'empty signature');
+    }
+
+    public function testJWKHeaderHasNoPrivateParameters()
+    {
+        $alg = JSONWebSignatureAndEncryptionAlgorithms::RS256;
+        $key = RSAJWKFactory::build(new RSAJWKPEMPrivateKeySpecification(TestKeys::$private_key_pem, RSAJWKPEMPrivateKeySpecification::WithoutPassword, $alg));
+        $key->setId('k');
+
+        $header = json_decode((new Base64UrlRepresentation())->decode(explode('.', self::sign($key, $alg, 'joe'))[0]), true);
+
+        $this->assertNotEmpty($header['jwk']['n']);
+        $this->assertNotEmpty($header['jwk']['e']);
+        $this->assertSame([], array_intersect(['d', 'p', 'q', 'dp', 'dq', 'qi', 'oth', 'k'], array_keys($header['jwk'])));
+    }
+
+    private static function sign($key, string $alg, string $issuer): string
+    {
+        $claim_set = JWTClaimSetFactory::build([RegisteredJWTClaimNames::Issuer => $issuer, RegisteredJWTClaimNames::ExpirationTime => 1300819380]);
+        return JWSFactory::build(new JWS_ParamsSpecification($key, new StringOrURI($alg), $claim_set))->toCompactSerialization();
+    }
+
+    #[DataProvider('tokensOfAnotherLibrary')]
+    public function testRSARejectsAnEmptyOrChangedSignature(string $alg, string $compact)
+    {
+        $key = RSAJWKFactory::build(new RSAJWKPEMPublicKeySpecification(TestKeys::$public_key_pem, $alg));
+        $key->setId('k');
+        $b64 = new Base64UrlRepresentation();
+        [$header, $payload, $signature] = explode('.', $compact);
+        $raw    = $b64->decode($signature);
+        $raw[9] = chr(ord($raw[9]) ^ 0x01);
+
+        foreach (['empty' => '', 'one bit changed' => $b64->encode($raw)] as $case => $other_signature) {
+            $jws = JWSFactory::build(new JWS_CompactFormatSpecification("$header.$payload.$other_signature"));
+            $this->assertFalse($jws->setKey($key)->verify($alg), $case);
+        }
+    }
+
+    public function testRSAKeysBelow2048BitsCannotSignOrVerify()
+    {
+        $key_pair = openssl_pkey_new(['private_key_bits' => 1024, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+        openssl_pkey_export($key_pair, $private_pem);
+        $algorithm = DigitalSignatures_MACs_Registry::getInstance()->get(JSONWebSignatureAndEncryptionAlgorithms::RS256);
+        $public    = RSAFacade::getInstance()->buildPublicKeyFromPEM(openssl_pkey_get_details($key_pair)['key']);
+        $private   = RSAFacade::getInstance()->buildPrivateKeyFromPEM($private_pem);
+        openssl_sign('message', $signature, $key_pair, OPENSSL_ALGO_SHA256);
+
+        foreach ([fn() => $algorithm->sign($private, 'message'), fn() => $algorithm->verify($public, 'message', $signature)] as $operation) {
+            try {
+                $operation();
+                $this->fail('a 1024 bit key must be rejected');
+            } catch (InvalidKeyLengthAlgorithmException | InvalidKeyTypeAlgorithmException $ex) {
+                $this->assertNull($ex->getPrevious());
+            }
+        }
     }
 }
