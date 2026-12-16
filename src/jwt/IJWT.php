@@ -30,8 +30,10 @@ interface IJWT extends IBasicJWT
     public function getSignature();
 
     /**
-     * @param int $tolerance seconds of tolerance for iat
+     * @param int $tolerance maximum age in seconds, counted from iat
+     * @param int $clock_skew how many seconds ahead of this server's clock iat can be. A JWT can then be
+     * used for $tolerance + $clock_skew seconds, so remember the jti of single use ones for longer than that
      * @return bool
      */
-    public function isExpired($tolerance = 180);
+    public function isExpired($tolerance = 180, $clock_skew = 30);
 }

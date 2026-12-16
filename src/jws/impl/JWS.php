@@ -59,6 +59,18 @@ final class JWS extends JWT implements IJWS
     private $payload = null;
 
     /**
+     * Encoded header and payload of a parsed JWS, exactly as they were received
+     * @var string|null
+     */
+    private $received_signing_input = null;
+
+    /**
+     * Header and payload right after parsing them, to notice later changes
+     * @var string|null
+     */
+    private $received_state = null;
+
+    /**
      * @param IJOSEHeader $header
      * @param IJWSPayloadSpec $payload
      * @param string $signature
@@ -144,7 +156,7 @@ final class JWS extends JWT implements IJWS
         if(is_null($alg))
             throw new JWSNotSupportedAlgorithm(sprintf('alg %s.',$this->header->getAlgorithm()->getString()));
 
-        $secured_input_bytes = JOSEHeaderSerializer::serialize($this->header) . IBasicJWT::SegmentSeparator .$this->getEncodedPayload();
+        $secured_input_bytes = $this->buildSigningInput();
 
         $key  = $this->jwk->getKey(JSONWebKeyKeyOperationsValues::ComputeDigitalSignatureOrMAC);
 
@@ -161,7 +173,28 @@ final class JWS extends JWT implements IJWS
             throw new JWSNotSupportedAlgorithm(sprintf('alg %s.',$this->header->getAlgorithm()->getString()));
         }
 
+        // the new signature does not cover the text that was received
+        $this->received_signing_input = null;
+        $this->received_state         = null;
+
         return $this;
+    }
+
+    /**
+     * @return string
+     * @throws JWSInvalidPayloadException
+     */
+    private function buildSigningInput()
+    {
+        return JOSEHeaderSerializer::serialize($this->header) . IBasicJWT::SegmentSeparator . $this->getEncodedPayload();
+    }
+
+    /**
+     * @return string changes whenever the header or the payload do
+     */
+    private function getState()
+    {
+        return serialize([$this->header, $this->payload]);
     }
 
     /**
@@ -204,7 +237,12 @@ final class JWS extends JWT implements IJWS
     static public function fromCompactSerialization($compact_serialization)
     {
         list($header, $payload, $signature) = JWTSerializer::deserialize($compact_serialization);
-        return new JWS($header, JWSPayloadFactory::build($payload), $signature, false);
+        $jws = new JWS($header, JWSPayloadFactory::build($payload), $signature, false);
+
+        $parts = explode(IBasicJWT::SegmentSeparator, $compact_serialization);
+        $jws->received_signing_input = $parts[0] . IBasicJWT::SegmentSeparator . $parts[1];
+        $jws->received_state         = $jws->getState();
+        return $jws;
     }
 
     /**
@@ -289,7 +327,12 @@ final class JWS extends JWT implements IJWS
                 )
             );
 
-        $secured_input_bytes = JOSEHeaderSerializer::serialize($this->header) . IBasicJWT::SegmentSeparator .$this->getEncodedPayload();
+        // RFC 7515 §5.2: the signature covers the text that was received. Writing the JSON again can
+        // change it (order, spaces, escapes), so that is only done for a JWS that was not received
+        // or that changed since: there, the signature has to match what the object holds now.
+        $secured_input_bytes = !is_null($this->received_signing_input) && $this->received_state === $this->getState() ?
+            $this->received_signing_input :
+            $this->buildSigningInput();
 
         // use public key / secret
         $key = $this->jwk->getKey(JSONWebKeyKeyOperationsValues::VerifyDigitalSignatureOrMAC);
