@@ -18,6 +18,7 @@ use jwk\exceptions\RSAJWKMissingPrivateKeyParamException;
 use jwk\impl\RSAJWK;
 use jwk\impl\RSAJWKFactory;
 use jwk\JSONWebKeyParameters;
+use jwk\JSONWebKeyVisibility;
 use jwk\RSAKeysParameters;
 use phpseclib3\Crypt\EC;
 use phpseclib3\Crypt\RSA\Formats\Keys\PKCS1;
@@ -321,5 +322,36 @@ JWK_SET;
         $jwk  = RSAJWKFactory::build(new RSAJWKPEMPrivateKeySpecification(TestKeys::$private_key_pem));
         // Don't set an id — kid will be empty
         new JWKSet(array($jwk));
+    }
+
+    /**
+     * 2.x returned the public key for a private PEM; returning the private one would leak it
+     * wherever the caller publishes the result.
+     */
+    public function testPublicKeyBuiltFromAPrivatePEMIsPublic()
+    {
+        $key      = RSAFacade::getInstance()->buildPublicKeyFromPEM(TestKeys::$private_key_pem);
+        $expected = RSAFacade::getInstance()->buildPublicKeyFromPEM(TestKeys::$public_key_pem);
+
+        $this->assertStringStartsWith('-----BEGIN PUBLIC KEY-----', $key->getEncoded());
+        $this->assertSame($expected->getEncoded(), $key->getEncoded());
+        $this->assertSame($expected->getStrippedEncoded(), $key->getStrippedEncoded());
+        $this->assertTrue($expected->getModulus()->equals($key->getModulus()));
+        $this->assertTrue($expected->getPublicExponent()->equals($key->getPublicExponent()));
+    }
+
+    public function testPublicOnlyExportHasNoPrivateParameters()
+    {
+        $private = ['d', 'p', 'q', 'dp', 'dq', 'qi'];
+        $jwk     = RSAJWKFactory::build(new RSAJWKPEMPrivateKeySpecification(TestKeys::$private_key_pem));
+        $jwk->setId('k');
+
+        $jwk->setVisibility(JSONWebKeyVisibility::IncludePrivate);
+        $this->assertNotEmpty($jwk->toArray()['d']);
+
+        $jwk->setVisibility(JSONWebKeyVisibility::PublicOnly);
+        $this->assertNotEmpty($jwk->toArray()['n']);
+        $this->assertSame([], array_intersect($private, array_keys($jwk->toArray())));
+        $this->assertSame([], array_intersect($private, array_keys(json_decode($jwk->toJson(), true))));
     }
 }

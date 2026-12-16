@@ -79,6 +79,12 @@ abstract class _AbstractRSAKeyPEMFormat {
             throw new RSABadPEMFormat('PEM is not an RSA key');
         }
 
+        // A private PEM also carries the public key. A public key wrapper must hold only that
+        // part: otherwise getEncoded() would hand out the private key as if it were public.
+        if ($loaded_key instanceof RSAPrivateKeyImpl && !($this instanceof RSAPrivateKey)) {
+            $loaded_key = $loaded_key->getPublicKey();
+        }
+
         $this->key = new CustomAsymmetricKey($loaded_key);
     }
 
